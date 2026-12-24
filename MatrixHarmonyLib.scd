@@ -167,6 +167,11 @@ m.phaseR = { |self, n=64| self.phase(Array.rand(n, 0.0, 2pi)) };
 m.panC = { |self, n=64| Array.fill(n, 0.0) };
 m.panR = { |self, n=64| Array.rand2(n, 1.0) };
 
+// スピーカー番号(0から)をパン位置に変換する。2chでは偶数が左、奇数が右
+m.panAt = { |self, speakers|
+	if(self.channels == 2) { speakers % 2 * 2 - 1 } { speakers * 2 - 1 / self.channels }
+};
+
 // -----------------------------------------------------------
 // 変換
 // -----------------------------------------------------------
@@ -226,6 +231,19 @@ m.degen = { |self, freqs, tol=1e-6|
 // シンセ関数(Functionを返す → ProxySpaceで ~out = m.xxx)
 // -----------------------------------------------------------
 
+// 出力チャンネル数。m.boot の第2引数でも変えられる
+m.channels = m[\channels] ? 2;
+
+// パン位置 -1..1 をスピーカーに割り当てる。スピーカー配置に合わせて差し替えてよい
+// 2ch: 左から右。それ以外: 円周を時計回りに一周(0 = 正面、-1 と 1 = 背面)
+m.place = { |self, sig, pos, level=1|
+	if(self.channels == 2) {
+		Pan2.ar(sig, pos, level)
+	} {
+		PanAz.ar(self.channels, sig, pos, level)
+	}
+};
+
 // 複素振幅をもつ正弦波。実部が sin、虚部が cos を受け持つ
 m.osc = { |self, freq, re, im|
 	SinOsc.ar(freq, 0, re) + SinOsc.ar(freq, pi/2, im)
@@ -238,7 +256,7 @@ m.line16 = { |self|
 		var aarray = Control.names(\aarray).kr(Array.fill(16, 1).normalizeSum);
 		var iarray = Control.names(\iarray).kr(Array.fill(16, 0));
 		var phases = Array.fill(16, 0) ++ Array.fill(16, pi/2);
-		Pan2.ar(Klang.ar(`[farray ++ farray, aarray ++ iarray, phases], fscale, foffset), pan, level)
+		self.place(Klang.ar(`[farray ++ farray, aarray ++ iarray, phases], fscale, foffset), pan, level)
 	}
 };
 
@@ -249,7 +267,7 @@ m.matrix = { |self|
 		var aarray = Control.names(\aarray).kr(Array.fill(64, 0));
 		var iarray = Control.names(\iarray).kr(Array.fill(64, 0));
 		var parray = Control.names(\parray).kr(Array.fill(64, 0));
-		Mix.new(Pan2.ar(
+		Mix.new(self.place(
 			self.osc(farray * base, aarray, iarray),
 			parray, level))
 	}
@@ -266,7 +284,7 @@ m.interp = { |self|
 		var ia2 = Control.names(\iarray2).kr(Array.fill(64, 0));
 		var pa1 = Control.names(\parray1).kr(Array.fill(64, 0));
 		var pa2 = Control.names(\parray2).kr(Array.fill(64, 0));
-		Mix.new(Pan2.ar(
+		Mix.new(self.place(
 			self.osc(
 				Line.kr(fa1 * base1, fa2 * base2, dur),
 				Line.kr(aa1, aa2, dur),
@@ -286,7 +304,7 @@ m.dual = { |self|
 		var ia2 = Control.names(\iarray2).kr(Array.fill(32, 0));
 		var pa1 = Control.names(\parray1).kr(Array.fill(32, 0));
 		var pa2 = Control.names(\parray2).kr(Array.fill(32, 0));
-		Mix.new(Pan2.ar(
+		Mix.new(self.place(
 			self.osc(
 				(fa1 * base1) ++ (fa2 * base2),
 				aa1 ++ aa2,
@@ -316,7 +334,7 @@ m.dualInterp = { |self|
 		var pa22 = Control.names(\parray22).kr(Array.fill(32, 0));
 		var f1 = (fa11 * base11) ++ (fa21 * base21);
 		var f2 = (fa12 * base12) ++ (fa22 * base22);
-		Mix.new(Pan2.ar(
+		Mix.new(self.place(
 			self.osc(
 				Line.kr(f1, f2, dur),
 				Line.kr(aa11 ++ aa21, aa12 ++ aa22, dur),
@@ -329,21 +347,29 @@ m.dualInterp = { |self|
 // セットアップ & トランスポート
 // -----------------------------------------------------------
 
-m.boot = { |self, fadeTime=1.0|
+m.boot = { |self, fadeTime=1.0, channels|
 	var server = Server.default;
-	server.options.numBuffers = 1024 * 32;
-	server.options.memSize = 8192 * 32;
-	server.options.maxNodes = 1024 * 64;
-	server.options.numWireBufs = 1024 * 8;
-	server.options.numOutputBusChannels = 2;
-	server.options.numInputBusChannels = 2;
+	self.channels = channels ? self.channels;
+	if(server.serverRunning) {
+		if(server.options.numOutputBusChannels < self.channels) {
+			"出力チャンネル数を増やすには Server.default.quit の後で m.boot を評価してください".warn
+		}
+	} {
+		server.options.numBuffers = 1024 * 32;
+		server.options.memSize = 8192 * 32;
+		server.options.maxNodes = 1024 * 64;
+		server.options.numWireBufs = 1024 * 8;
+		server.options.numOutputBusChannels = self.channels;
+		server.options.numInputBusChannels = 2;
+		server.boot
+	};
 	server.recSampleFormat = "int16";
-	server.recChannels = 2;
-	if(server.serverRunning.not) { server.boot };
+	server.recChannels = self.channels;
+	NodeProxy.defaultNumAudio = self.channels;
 	p = ProxySpace.push(server);
 	p.fadeTime = fadeTime;
 	p.clock = TempoClock.default;
-	"MatrixHarmony: ready".postln;
+	"MatrixHarmony: ready (% channels)".format(self.channels).postln;
 };
 
 // パラメータ設定 + リビルド
@@ -411,22 +437,22 @@ m.interpSeq = { |self, proxy, specs, dur=5, dt=5, repeat=true, level=0.4|
 // -----------------------------------------------------------
 
 m.pedal = { |self, freq=8820, amp=0.1, key=\pedal|
-	p[key] = { SinOsc.ar(freq.dup, 0, amp, 0) };
+	p[key] = { SinOsc.ar(freq.dup(self.channels), 0, amp, 0) };
 	p[key].play;
 };
 
 m.pedalPulse = { |self, freq=70, rate=10, amp=0.3, key=\pedal|
-	p[key] = { SinOsc.ar(freq.dup, 0, LFPulse.kr(rate, 0, 0.5, amp), 0) };
+	p[key] = { SinOsc.ar(freq.dup(self.channels), 0, LFPulse.kr(rate, 0, 0.5, amp), 0) };
 	p[key].play;
 };
 
 m.pedalImpulse = { |self, rate=2, amp=0.5, key=\pedal|
-	p[key] = { Impulse.ar(rate.dup, 0, amp) };
+	p[key] = { Impulse.ar(rate.dup(self.channels), 0, amp) };
 	p[key].play;
 };
 
 m.pedalNoise = { |self, amp=0.01, key=\pedal|
-	p[key] = { WhiteNoise.ar(amp.dup) };
+	p[key] = { WhiteNoise.ar(amp.dup(self.channels)) };
 	p[key].play;
 };
 

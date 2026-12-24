@@ -73,7 +73,8 @@ m.finish;                // 終了・クリーンアップ
 ├── 周波数配列生成  m.harm, m.subharm, m.intv, m.chain, ...
 ├── 振幅配列生成    m.ampInv, m.ampRand, m.ampSparse, m.ampDiag, ...
 ├── 位相          m.phase, m.phaseR
-├── パン配列生成    m.panC, m.panR
+├── パン配列生成    m.panC, m.panR, m.panAt
+├── 出力          m.channels, m.place
 ├── 変換          m.dominant, m.detune, m.thin, m.fade, m.proj, m.normalize
 ├── 分析          m.entanglement, m.degen
 ├── シンセ関数     m.line16, m.matrix, m.interp, m.dual, m.dualInterp
@@ -99,7 +100,7 @@ m.finish;                // 終了・クリーンアップ
 
 | メソッド | 説明 |
 |---------|------|
-| `m.boot(fadeTime)` | サーバー起動、ProxySpace を `p` に push。`fadeTime` デフォルト 1.0 秒 |
+| `m.boot(fadeTime, channels)` | サーバー起動、ProxySpace を `p` に push。`fadeTime` デフォルト 1.0 秒、`channels` デフォルト 2 |
 | `m.send(proxy, ...)` | NodeProxy にパラメータを設定して rebuild。`m.send(~out, \base, 200, \farray, [...], ...)` |
 | `m.finish(fadeOut)` | ProxySpace を end → clear → pop → free。`fadeOut` デフォルト 10 秒 |
 
@@ -205,14 +206,30 @@ m.send(~out, \base, 200,
     \parray, m.panC(64));
 ```
 
-位相の違いが確実に聴こえるのは、別々の要素が同じ周波数になったときである。左右に分かれた成分は打ち消し合わないので、干渉を聴くときは `m.panC` を使う。
+位相の違いが確実に聴こえるのは、別々の要素が同じ周波数になったときである。別々のチャンネルに分かれた成分は信号の上では打ち消し合わないので、干渉を聴くときは `m.panC` を使う。
 
 ### パン配列生成
 
 | メソッド | 説明 |
 |---------|------|
 | `m.panC(n)` | 全要素センター (0.0) |
-| `m.panR(n)` | ランダムなステレオ配置 (-1.0 〜 1.0) |
+| `m.panR(n)` | ランダムな配置 (-1.0 〜 1.0) |
+| `m.panAt(speakers)` | スピーカー番号（0から）をパン位置に変換。2ch では偶数が左、奇数が右 |
+
+### 多チャンネル出力
+
+デフォルトは 2ch。`m.boot` の第2引数を変えると、同じコードのまま多チャンネルで鳴る。
+
+```supercollider
+m.boot(1, 8);   // 8ch。サーバーが起動中なら、先に Server.default.quit を評価する
+```
+
+| チャンネル数 | パン位置 -1 〜 1 の意味 |
+|------------|----------------------|
+| 2 | 左から右（`Pan2`） |
+| 3以上 | 円周を時計回りに一周（`PanAz`）。0 が正面、-1 と 1 が背面。0番のスピーカーは正面のすぐ左 |
+
+円周以外の配置では `m.place` を差し替える。横一列の例は `Examples/11_multichannel.scd` にある。`m.channels` や `m.place` を変えたら、`~out = m.matrix` のようにシンセを定義しなおす。
 
 ### 変換
 
@@ -472,6 +489,18 @@ x.stop;   // 停止
 
 ---
 
+### 11_multichannel.scd — 多チャンネル
+
+**概要:** 2ch と多チャンネルで共通に使えるコード。
+
+**内容:**
+- スピーカーの確認
+- 音ごと、倍音ごとにスピーカーを分ける
+- 別々のスピーカーから出る成分の、空間での干渉
+- 円周上の回転、`m.place` の差し替えによる横一列の配置
+
+---
+
 ## 核心概念: 面の思考と立体の思考
 
 ### 面（2次元）: マトリクス和音
@@ -520,7 +549,8 @@ MatrixHarmony/
 │   ├── 07_sequential_interpolation.scd
 │   ├── 08_phase_and_interference.scd
 │   ├── 09_entanglement.scd
-│   └── 10_performance_and_installation.scd
+│   ├── 10_performance_and_installation.scd
+│   └── 11_multichannel.scd
 └── LICENSE
 ```
 
