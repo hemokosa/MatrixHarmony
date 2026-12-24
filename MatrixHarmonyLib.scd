@@ -137,10 +137,28 @@ m.ampExp = { |self, n=64|
 
 // 疎な振幅(部分集合)
 m.ampSparse = { |self, n=64, density=0.3|
-	(Array.rand(n, 0.0, 1.0) * Array.fill(n, {
+	self.normalize(Array.rand(n, 0.0, 1.0) * Array.fill(n, {
 		[0, 1].wchoose([1.0 - density, density])
-	})).normalizeSum
+	}))
 };
+
+// 対角成分だけの振幅(第k倍音は第k音だけで鳴る = 最大のもつれ)
+m.ampDiag = { |self, n=8|
+	Array.fill(n * n, { |i| (i % (n + 1) == 0).binaryValue }).normalizeSum
+};
+
+// 振幅の絶対値の総和を1にする(負数・複素数も可)
+m.normalize = { |self, amps|
+	var sum = amps.abs.sum;
+	if(sum > 0) { amps / sum } { amps }
+};
+
+// -----------------------------------------------------------
+// 位相(絶対値1の複素数。振幅配列に掛けて使う)
+// -----------------------------------------------------------
+
+m.phase = { |self, phis| phis.collect { |phi| Polar(1.0, phi).asComplex } };
+m.phaseR = { |self, n=64| self.phase(Array.rand(n, 0.0, 2pi)) };
 
 // -----------------------------------------------------------
 // パン配列
@@ -160,32 +178,67 @@ m.dominant = { |self, freqs, ratios|
 };
 
 // デチューン(ゆらぎ)
-m.detune = { |self, freqs, amount=5.0|
-	freqs + Array.rand2(freqs.size, amount)
+// amount は freqs と同じ単位。周波数比の配列には base を渡すと Hz で指定できる
+m.detune = { |self, freqs, amount=5.0, base=1|
+	freqs + (Array.rand2(freqs.size, amount.asFloat) / base)
 };
 
 // 振幅の間引き
 m.thin = { |self, amps, keepRatio=0.5|
-	(amps * Array.fill(amps.size, {
+	self.normalize(amps * Array.fill(amps.size, {
 		[0.001, 1.0].wchoose([1.0 - keepRatio, keepRatio])
-	})).normalizeSum
+	}))
 };
 
 // 振幅の減衰
 m.fade = { |self, amps, factor=0.5|
-	(amps * Array.fill(amps.size, { [factor, 1.0].choose })).normalizeSum
+	self.normalize(amps * Array.fill(amps.size, { [factor, 1.0].choose }))
+};
+
+// 射影: 第k倍音(1から) / 第j音(0から)だけを残す。省略した側は全部残る
+m.proj = { |self, amps, nI=8, k, j|
+	amps.collect { |a, n|
+		if((k.isNil or: { (n div: nI) + 1 == k }) and: { j.isNil or: { n % nI == j } }) { a } { 0 }
+	}
+};
+
+// -----------------------------------------------------------
+// 分析
+// -----------------------------------------------------------
+
+// もつれの度合い。0 = 音色と和声の積に分解できる、上限は 1 - (1 / min(nH, nI))
+m.entanglement = { |self, amps, nI=8|
+	var rows = amps.collect(_.asComplex).clump(nI);
+	var overlaps = rows.collect { |u|
+		rows.collect { |v| (u * v.collect(_.conjugate)).sum.magnitude.squared }.sum
+	};
+	1 - (overlaps.sum / amps.abs.squared.sum.squared)
+};
+
+// 縮退: 周波数が一致する要素の番号を組にして返す(tol は許容する比のずれ)
+m.degen = { |self, freqs, tol=1e-6|
+	freqs.order
+	.separate { |a, b| freqs[b] / freqs[a] > (1 + tol) }
+	.select { |group| group.size > 1 }
 };
 
 // -----------------------------------------------------------
 // シンセ関数(Functionを返す → ProxySpaceで ~out = m.xxx)
 // -----------------------------------------------------------
 
+// 複素振幅をもつ正弦波。実部が sin、虚部が cos を受け持つ
+m.osc = { |self, freq, re, im|
+	SinOsc.ar(freq, 0, re) + SinOsc.ar(freq, pi/2, im)
+};
+
 // 16本の線(Klang): 音色探索用
 m.line16 = { |self|
 	{ |base=441, fscale=1, foffset=0, pan=0, level=0.8|
 		var farray = Control.names(\farray).kr(Array.fill(16, 0)) * base;
 		var aarray = Control.names(\aarray).kr(Array.fill(16, 1).normalizeSum);
-		Pan2.ar(Klang.ar(`[farray, aarray, nil], fscale, foffset), pan, level)
+		var iarray = Control.names(\iarray).kr(Array.fill(16, 0));
+		var phases = Array.fill(16, 0) ++ Array.fill(16, pi/2);
+		Pan2.ar(Klang.ar(`[farray ++ farray, aarray ++ iarray, phases], fscale, foffset), pan, level)
 	}
 };
 
@@ -194,9 +247,10 @@ m.matrix = { |self|
 	{ |base=441, level=0.8|
 		var farray = Control.names(\farray).kr(Array.fill(64, 0));
 		var aarray = Control.names(\aarray).kr(Array.fill(64, 0));
+		var iarray = Control.names(\iarray).kr(Array.fill(64, 0));
 		var parray = Control.names(\parray).kr(Array.fill(64, 0));
 		Mix.new(Pan2.ar(
-			SinOsc.ar(farray * base, 0.0, aarray, 0.0),
+			self.osc(farray * base, aarray, iarray),
 			parray, level))
 	}
 };
@@ -208,12 +262,15 @@ m.interp = { |self|
 		var fa2 = Control.names(\farray2).kr(Array.fill(64, 0));
 		var aa1 = Control.names(\aarray1).kr(Array.fill(64, 0));
 		var aa2 = Control.names(\aarray2).kr(Array.fill(64, 0));
+		var ia1 = Control.names(\iarray1).kr(Array.fill(64, 0));
+		var ia2 = Control.names(\iarray2).kr(Array.fill(64, 0));
 		var pa1 = Control.names(\parray1).kr(Array.fill(64, 0));
 		var pa2 = Control.names(\parray2).kr(Array.fill(64, 0));
 		Mix.new(Pan2.ar(
-			SinOsc.ar(
-				Line.kr(fa1 * base1, fa2 * base2, dur), 0.0,
-				Line.kr(aa1, aa2, dur), 0.0),
+			self.osc(
+				Line.kr(fa1 * base1, fa2 * base2, dur),
+				Line.kr(aa1, aa2, dur),
+				Line.kr(ia1, ia2, dur)),
 			Line.kr(pa1, pa2, dur), level))
 	}
 };
@@ -225,12 +282,15 @@ m.dual = { |self|
 		var fa2 = Control.names(\farray2).kr(Array.fill(32, 0));
 		var aa1 = Control.names(\aarray1).kr(Array.fill(32, 0));
 		var aa2 = Control.names(\aarray2).kr(Array.fill(32, 0));
+		var ia1 = Control.names(\iarray1).kr(Array.fill(32, 0));
+		var ia2 = Control.names(\iarray2).kr(Array.fill(32, 0));
 		var pa1 = Control.names(\parray1).kr(Array.fill(32, 0));
 		var pa2 = Control.names(\parray2).kr(Array.fill(32, 0));
 		Mix.new(Pan2.ar(
-			SinOsc.ar(
-				(fa1 * base1) ++ (fa2 * base2), 0.0,
-				aa1 ++ aa2, 0.0),
+			self.osc(
+				(fa1 * base1) ++ (fa2 * base2),
+				aa1 ++ aa2,
+				ia1 ++ ia2),
 			pa1 ++ pa2, level))
 	}
 };
@@ -246,6 +306,10 @@ m.dualInterp = { |self|
 		var aa12 = Control.names(\aarray12).kr(Array.fill(32, 0));
 		var aa21 = Control.names(\aarray21).kr(Array.fill(32, 0));
 		var aa22 = Control.names(\aarray22).kr(Array.fill(32, 0));
+		var ia11 = Control.names(\iarray11).kr(Array.fill(32, 0));
+		var ia12 = Control.names(\iarray12).kr(Array.fill(32, 0));
+		var ia21 = Control.names(\iarray21).kr(Array.fill(32, 0));
+		var ia22 = Control.names(\iarray22).kr(Array.fill(32, 0));
 		var pa11 = Control.names(\parray11).kr(Array.fill(32, 0));
 		var pa12 = Control.names(\parray12).kr(Array.fill(32, 0));
 		var pa21 = Control.names(\parray21).kr(Array.fill(32, 0));
@@ -253,9 +317,10 @@ m.dualInterp = { |self|
 		var f1 = (fa11 * base11) ++ (fa21 * base21);
 		var f2 = (fa12 * base12) ++ (fa22 * base22);
 		Mix.new(Pan2.ar(
-			SinOsc.ar(
-				Line.kr(f1, f2, dur), 0.0,
-				Line.kr(aa11 ++ aa21, aa12 ++ aa22, dur), 0.0),
+			self.osc(
+				Line.kr(f1, f2, dur),
+				Line.kr(aa11 ++ aa21, aa12 ++ aa22, dur),
+				Line.kr(ia11 ++ ia21, ia12 ++ ia22, dur)),
 			Line.kr(pa11 ++ pa21, pa12 ++ pa22, dur), level))
 	}
 };
@@ -282,8 +347,15 @@ m.boot = { |self, fadeTime=1.0|
 };
 
 // パラメータ設定 + リビルド
+// aarray(aarray1, aarray12, ...)が複素数なら、虚部を対応する iarray に振り分ける
 m.send = { |self, proxy ... args|
-	proxy.setn(*args).rebuild;
+	var split = args.clump(2).collect { |pair|
+		var key = pair[0].asString, val = pair[1];
+		if(key.beginsWith("aarray")) {
+			[pair[0], val.real, key.replace("aarray", "iarray").asSymbol, val.imag]
+		} { pair }
+	};
+	proxy.setn(*split.flatten(1)).rebuild;
 };
 
 // 終了
@@ -322,8 +394,8 @@ m.interpSeq = { |self, proxy, specs, dur=5, dt=5, repeat=true, level=0.4|
 					\base2, s2[\base] ? 441,
 					\farray1, s1[\farray],
 					\farray2, s2[\farray],
-					\aarray1, s1[\aarray].normalizeSum,
-					\aarray2, s2[\aarray].normalizeSum,
+					\aarray1, self.normalize(s1[\aarray]),
+					\aarray2, self.normalize(s2[\aarray]),
 					\parray1, s1[\parray] ? Array.fill(64, 0.0),
 					\parray2, s2[\parray] ? Array.fill(64, 0.0));
 				dt.wait;
