@@ -49,7 +49,7 @@ x.stop;
 var base = 441;
 var specs = [
 	(base: base,
-		farray: m.harm(16) *.x m.majorTriad ++ [2],
+		farray: m.harm(16) *.x (m.majorTriad ++ [2]),
 		aarray: m.ampInv(16, 4),
 		parray: m.panR(64)),
 	(base: base,
@@ -61,7 +61,7 @@ var specs = [
 		aarray: m.ampInv(16, 4),
 		parray: m.panR(64)),
 	(base: base,
-		farray: m.harm(16) *.x m.majorTriad ++ [2],
+		farray: m.harm(16) *.x (m.majorTriad ++ [2]),
 		aarray: m.ampInv(16, 4),
 		parray: m.panR(64)),
 ];

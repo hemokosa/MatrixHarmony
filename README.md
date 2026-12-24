@@ -23,7 +23,7 @@ SuperCollider 用の音響和声（Matrix Harmony）ライブコーディング�
 
 ### 必要環境
 
-- SuperCollider 3.x
+- SuperCollider 3.x（動作確認は3.14.1）
 
 ### インストール
 
@@ -71,9 +71,11 @@ m.finish;                // 終了・クリーンアップ
 ├── 音程定数      m.perfect5, m.major3, m.minor2, ...
 ├── 和音テンプレート  m.majorTriad, m.min7, m.dom7, ...
 ├── 周波数配列生成  m.harm, m.subharm, m.intv, m.chain, ...
-├── 振幅配列生成    m.ampInv, m.ampRand, m.ampSparse, ...
+├── 振幅配列生成    m.ampInv, m.ampRand, m.ampSparse, m.ampDiag, ...
+├── 位相          m.phase, m.phaseR
 ├── パン配列生成    m.panC, m.panR
-├── 変換          m.dominant, m.detune, m.thin, m.fade
+├── 変換          m.dominant, m.detune, m.thin, m.fade, m.proj, m.normalize
+├── 分析          m.entanglement, m.degen
 ├── シンセ関数     m.line16, m.matrix, m.interp, m.dual, m.dualInterp
 ├── セットアップ    m.boot, m.send, m.finish
 ├── 連続補間       m.interpSeq
@@ -87,6 +89,7 @@ m.finish;                // 終了・クリーンアップ
 - ライブラリは**解釈変数 `m`** に格納（ProxySpace push 後も `m.xxx` でアクセス可能）
 - シンセ関数は **Function を返す**（NodeProxy ではない）ので `~out = m.matrix` が ProxySpace で正しく動作
 - `m.send(proxy, ...)` は `proxy.setn(...).rebuild` のショートカット（setn で値を保存し rebuild でシンセ再構築）
+- 振幅は**実数でも複素数でもよい**。`m.send` が虚部を `\iarray` に振り分けるので、シンセの使い方は変わらない
 
 ---
 
@@ -183,6 +186,26 @@ m.chain(8, m.thirds) *.x m.chain(8, m.thirds)
 | `m.ampRand(n)` | ランダム振幅（一様分布） |
 | `m.ampExp(n)` | ランダム振幅（指数分布、ダイナミクス大） |
 | `m.ampSparse(n, density)` | 疎な振幅（density の確率で発音） |
+| `m.ampDiag(n)` | n x n の対角成分だけの振幅（第k倍音が第k音だけで鳴る） |
+
+### 位相
+
+`aarray` には複素数を渡せる。絶対値が音量、偏角が位相になる。
+
+| メソッド | 説明 |
+|---------|------|
+| `m.phase(phis)` | 位相（ラジアン）の配列から、絶対値1の複素数の配列をつくる |
+| `m.phaseR(n)` | ランダムな位相 |
+
+```supercollider
+// 音程列を1音おきに反転。完全5度のマトリクスで重なっていた周波数が打ち消し合う
+m.send(~out, \base, 200,
+    \farray, m.harm(8) *.x m.intv(8, m.perfect5),
+    \aarray, m.ampFlat(64) * (1!8 *.x m.phase((0..7) * pi)),
+    \parray, m.panC(64));
+```
+
+位相の違いが確実に聴こえるのは、別々の要素が同じ周波数になったときである。左右に分かれた成分は打ち消し合わないので、干渉を聴くときは `m.panC` を使う。
 
 ### パン配列生成
 
@@ -196,9 +219,20 @@ m.chain(8, m.thirds) *.x m.chain(8, m.thirds)
 | メソッド | 説明 |
 |---------|------|
 | `m.dominant(freqs, ratios)` | 各周波数を半音上下にランダムシフト（音響ドミナント） |
-| `m.detune(freqs, amount)` | 周波数にランダムなずれを加算（デチューン） |
+| `m.detune(freqs, amount, base)` | 周波数にランダムなずれを加算（デチューン）。`amount` は `freqs` と同じ単位。周波数比の配列では `base` に基音を渡すと Hz で指定できる |
 | `m.thin(amps, keepRatio)` | 振幅をランダムに間引く |
 | `m.fade(amps, factor)` | 振幅をランダムに減衰 |
+| `m.proj(amps, nI, k, j)` | 第k倍音（1から）、第j音（0から）だけを残す。`nil` にした側は全部残る |
+| `m.normalize(amps)` | 振幅の絶対値の総和を1にする。負数や複素数では `normalizeSum` の代わりに使う |
+
+### 分析
+
+| メソッド | 説明 |
+|---------|------|
+| `m.entanglement(amps, nI)` | もつれの度合い。振幅マトリクスが音色と和声の積に分解できれば0。8 x 8 の最大は0.875 |
+| `m.degen(freqs, tol)` | 周波数が一致する要素の番号を組にして返す（縮退） |
+
+`nI` は音程列の長さで、デフォルトは8。
 
 ### シンセ関数
 
@@ -214,6 +248,8 @@ m.chain(8, m.thirds) *.x m.chain(8, m.thirds)
 
 #### シンセのコントロールパラメータ
 
+どのシンセも `\aarray...` に対応する `\iarray...`（振幅の虚部、デフォルト0）を持つ。`m.send` を使う限り、直接触る必要はない。
+
 **m.line16:**
 - `base` (441): 基音周波数 — farray の各要素にかけられる
 - `fscale` (1): Klang の周波数スケーリング
@@ -221,13 +257,13 @@ m.chain(8, m.thirds) *.x m.chain(8, m.thirds)
 - `pan` (0): パン位置 (-1.0 〜 1.0)
 - `level` (0.8): 出力レベル
 - `\farray` [16]: 周波数比の配列
-- `\aarray` [16]: 振幅の配列
+- `\aarray` [16]: 振幅の配列（複素数可）
 
 **m.matrix:**
 - `base` (441): 基音周波数
 - `level` (0.8): 出力レベル
 - `\farray` [64]: 周波数比の配列
-- `\aarray` [64]: 振幅の配列
+- `\aarray` [64]: 振幅の配列（複素数可）
 - `\parray` [64]: パン位置の配列
 
 **m.interp:**
@@ -265,7 +301,7 @@ m.chain(8, m.thirds) *.x m.chain(8, m.thirds)
 | `specs` | — | マトリクス仕様の配列。各要素は Event `(base: 441, farray: [...], aarray: [...], parray: [...])` |
 | `dur` | 5 | 各遷移の補間時間（秒） |
 | `dt` | 5 | 各遷移間の待機時間（秒、dur 以上を推奨） |
-| `repeat` | true | true で無限ループ |
+| `repeat` | true | true で無限ループ。末尾から先頭へは補間しないので、つなげるには最初の和音を末尾にも置く |
 | `level` | 0.4 | 出力レベル |
 
 **使用例:**
@@ -283,6 +319,7 @@ var specs = [
     (base: 200, farray: m.harm(8) *.x m.intv(8, m.minor2),
                 aarray: m.ampInv(8, 8), parray: m.panR(64)),
 ];
+specs = specs ++ [specs[0]];  // ループをつなぐため、最初の和音を末尾にも置く
 x = m.interpSeq(~out, specs, dur: 5, dt: 8);
 x.play;   // A → B → C → A → B → C → ... ループ開始
 )
@@ -407,6 +444,34 @@ x.stop;   // 停止
 
 ---
 
+### 08_phase_and_interference.scd — 位相と干渉
+
+**概要:** 複素数の振幅による位相の制御。
+
+**内容:**
+- 同じ音量で位相だけを変え、重なった周波数を消す
+- `m.degen` による縮退と干渉後の振幅の表示
+- 位相差の回転、低い基音での波形の変化、位相の補間
+
+---
+
+### 09_entanglement.scd — もつれ（分解できない和音）
+
+**概要:** 音色と和声の積に分解できない振幅マトリクスをつくり、測り、聴く。
+
+**内容:**
+- `m.entanglement` による測定
+- `m.proj` で1音ずつ取り出し、音ごとの音色を聴きくらべる
+- 積の和音ともつれた和音のブレンド、位相だけのもつれ、もつれから解決への進行
+
+---
+
+### 10_performance_and_installation.scd — ライブとインスタレーション
+
+**概要:** 手で書き換えながら演奏する二層の素材と、放置して鳴らしつづける和声進行。
+
+---
+
 ## 核心概念: 面の思考と立体の思考
 
 ### 面（2次元）: マトリクス和音
@@ -452,11 +517,11 @@ MatrixHarmony/
 │   ├── 04_harmony_progression.scd
 │   ├── 05_auto_progressions.scd
 │   ├── 06_advanced_techniques.scd
-│   └── 07_sequential_interpolation.scd
-└── Classes/                      ← クラスベース版（オプション）
-    ├── MH.sc
-    ├── MHInterval.sc
-    └── MHMatrix.sc
+│   ├── 07_sequential_interpolation.scd
+│   ├── 08_phase_and_interference.scd
+│   ├── 09_entanglement.scd
+│   └── 10_performance_and_installation.scd
+└── LICENSE
 ```
 
 ---
