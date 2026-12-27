@@ -8,6 +8,7 @@
 // 組にして選ぶと、12平均律や純正律の外にも協和をつくれる。
 // https://sethares.engr.wisc.edu/xenpre.html
 // https://sethares.engr.wisc.edu/consemi.html(実験の多くはこの論文による)
+// https://arxiv.org/abs/2601.08074(elastic overtones)
 // ============================================================
 
 m.boot;
@@ -131,6 +132,64 @@ m.send(~out, \base, 110,
 	\farray, m.harm(8) *.x (octave ** ([0, 4, 7, 12, 16, 19, 24, 28] / 12)),
 	\aarray, m.ampInv(8, 8),
 	\parray, m.panC(64));
+)
+
+
+// ===== elastic overtones: 5度が合うようにオクターブを決める =====
+
+// 12平均律では、5度の第2倍音と基音の第3倍音が約2セントずれる。
+// Hernandez らの elastic overtones は、オクターブを約1.9726倍(1176セント)に縮め、
+// その間を等間隔の倍音で埋めて、このずれをなくす
+m.degen(m.harm(4) *.x (2 ** ([0, 7] / 12)));                      // [ ] 縮退なし
+m.degen(m.elastic(4) *.x (1.9725786270914 ** ([0, 7] / 12)));     // [ [ 4, 3 ] ] 第3倍音と、5度の第2倍音
+
+// 添字を 0, 1, 2, 3 と変えて、四つの組を聴きくらべる。長三和音は chord を入れ替える
+(
+var o = 1.9725786270914;
+var chord = [0, 7, 12, 19, 24, 31, 36, 43] / 12;       // 5度とオクターブ
+// var chord = [0, 4, 7, 12, 16, 19, 24, 28] / 12;     // 長三和音
+var pairs = [
+	[m.harm(8), 2],                   // 整数倍音 x 12平均律
+	[m.elastic(8, o), o],             // elastic overtones
+	[m.stretch(8, o), o],             // 一様に縮めた倍音。5度のずれは残る
+	[m.snap(m.harm(8), 12), 2]        // 12平均律に移した倍音。オクターブは2倍のまま
+];
+#k, r = pairs[0];
+r = r ** chord;
+m.roughness(110 * (k *.x r), m.ampInv(8, 8)).round(0.001).postln;
+m.send(~out, \base, 110, \farray, k *.x r, \aarray, m.ampInv(8, 8), \parray, m.panC(64));
+)
+
+// 合わせたい倍音の組を選び、オクターブを逆算する
+// 条件: n等分した音階の step 番目の音の第a倍音 = 基音の第b倍音
+// 残るずれが0に近ければ解がある。12等分の短3度(a = 5, b = 6, step = 3)のように、解がない組もある
+(
+var n = 17, step = 10, a = 2, b = 3;
+var gap = { |o|
+	var e = m.elastic(b, o);
+	(e[a - 1] * (o ** (step / n)) / e[b - 1]).ratiomidi * 100
+};
+var octaves = (15000..30000) / 10000;
+var o = octaves[octaves.collect { |v| gap.(v).abs }.minIndex];
+"octave: %  (% cents)  gap: % cents".format(o, (o.ratiomidi * 100).round(0.1), gap.(o).round(0.01)).postln;
+k = m.elastic(8, o);
+r = o ** ([0, step, n, n + step] / n);
+m.send(~out, \base, 110,
+	\farray, (k *.x r) ++ (0 ! 32),
+	\aarray, m.ampInv(8, 4) ++ (0 ! 32),
+	\parray, m.panC(64));
+)
+
+// 19等分では、5度(11番目)と長3度(6番目)の解がほとんど同じになる
+// オクターブを約1.9倍にすると、長三和音の両方の音程がほぼ合う
+(
+var o = 1.9;
+k = m.elastic(8, o);
+r = o ** ([0, 6, 11, 19, 25, 30, 38, 44] / 19);
+"fifth: % cents  third: % cents".format(
+	((k[1] * r[2] / k[2]).ratiomidi * 100).round(0.01),
+	((k[3] * r[1] / k[4]).ratiomidi * 100).round(0.01)).postln;
+m.send(~out, \base, 110, \farray, k *.x r, \aarray, m.ampInv(8, 8), \parray, m.panC(64));
 )
 
 

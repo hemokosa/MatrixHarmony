@@ -85,6 +85,16 @@ m.stretch = { |self, n=8, octave=2.1|
 	Array.series(n, 1, 1) ** octave.log2
 };
 
+// オクターブごとに等間隔の倍音列(elastic overtones)
+// 2のべき乗番目は octave のべき乗になり、その間を等間隔に埋める
+// デフォルトの octave では、12等分した5度の第2倍音が基音の第3倍音と一致する
+m.elastic = { |self, n=8, octave=1.9725786270914|
+	Array.series(n, 1, 1).collect { |k|
+		var p = k.log2.floor;
+		(octave ** p) * (1 + ((k / (2 ** p) - 1) * (octave - 1)))
+	}
+};
+
 // ランダムな音程連鎖(累積積)
 m.chain = { |self, n=8, pool|
 	var arr = Array.fill(n, 1.0);
