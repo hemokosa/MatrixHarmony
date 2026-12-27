@@ -70,13 +70,13 @@ m.finish;                // 終了・クリーンアップ
 解釈変数 m (Event, know: true)
 ├── 音程定数      m.perfect5, m.major3, m.minor2, ...
 ├── 和音テンプレート  m.majorTriad, m.min7, m.dom7, ...
-├── 周波数配列生成  m.harm, m.subharm, m.intv, m.chain, ...
+├── 周波数配列生成  m.harm, m.stretch, m.subharm, m.intv, m.chain, ...
 ├── 振幅配列生成    m.ampInv, m.ampRand, m.ampSparse, m.ampDiag, ...
 ├── 位相          m.phase, m.phaseR
 ├── パン配列生成    m.panC, m.panR, m.panAt
 ├── 出力          m.channels, m.place
-├── 変換          m.dominant, m.detune, m.thin, m.fade, m.proj, m.normalize
-├── 分析          m.entanglement, m.degen
+├── 変換          m.dominant, m.detune, m.snap, m.adapt, m.thin, m.fade, m.proj, m.normalize
+├── 分析          m.entanglement, m.degen, m.roughness, m.dissCurve, m.valleys
 ├── シンセ関数     m.line16, m.matrix, m.interp, m.dual, m.dualInterp
 ├── セットアップ    m.boot, m.send, m.finish
 ├── 連続補間       m.interpSeq
@@ -160,6 +160,7 @@ m.finish;                // 終了・クリーンアップ
 | メソッド | 説明 | 例 |
 |---------|------|-----|
 | `m.harm(n, start, step)` | 倍音列（等差数列）。デフォルト: n=8, start=1, step=1 | `m.harm(8)` → [1,2,3,4,5,6,7,8] |
+| `m.stretch(n, octave)` | 伸縮した倍音列。`octave` は2倍音の比で、デフォルト 2.1 | `m.stretch(8, 2)` → `m.harm(8)` と同じ |
 | `m.subharm(n)` | 下方倍音列（1/1, 1/2, 1/3, ...） | `m.subharm(8)` → [1, 0.5, 0.333...] |
 | `m.intv(n, ratio, start)` | 音程列（等比数列） | `m.intv(8, 3/2)` → 5度の積み重ね |
 | `m.chain(n, pool)` | ランダム音程連鎖（累積積） | `m.chain(8, m.thirds)` → ランダムな3度構成 |
@@ -237,6 +238,8 @@ m.boot(1, 8);   // 8ch。サーバーが起動中なら、先に Server.default.
 |---------|------|
 | `m.dominant(freqs, ratios)` | 各周波数を半音上下にランダムシフト（音響ドミナント） |
 | `m.detune(freqs, amount, base)` | 周波数にランダムなずれを加算（デチューン）。`amount` は `freqs` と同じ単位。周波数比の配列では `base` に基音を渡すと Hz で指定できる |
+| `m.snap(ratios, n, period)` | 比の配列を n平均律（デフォルト12）のいちばん近い音に移す。`period` は音階が一周する比で、デフォルト 2 |
+| `m.adapt(partials, intervals, amps, base, iter, step)` | 適応調律。倍音列 `partials` で鳴らしたときの不協和度が下がる方へ、音程列 `intervals` を動かして返す（最初の音は固定） |
 | `m.thin(amps, keepRatio)` | 振幅をランダムに間引く |
 | `m.fade(amps, factor)` | 振幅をランダムに減衰 |
 | `m.proj(amps, nI, k, j)` | 第k倍音（1から）、第j音（0から）だけを残す。`nil` にした側は全部残る |
@@ -248,6 +251,10 @@ m.boot(1, 8);   // 8ch。サーバーが起動中なら、先に Server.default.
 |---------|------|
 | `m.entanglement(amps, nI)` | もつれの度合い。振幅マトリクスが音色と和声の積に分解できれば0。8 x 8 の最大は0.875 |
 | `m.degen(freqs, tol)` | 周波数が一致する要素の番号を組にして返す（縮退） |
+
+| `m.roughness(freqs, amps)` | 不協和度（セサレスのモデル）。`freqs` は Hz で渡す。位相は計算に入らない |
+| `m.dissCurve(partials, amps, base, range)` | 不協和曲線。同じ音色の2音を0セントから `range`（デフォルト1250）まで1セントずつ離したときの不協和度 |
+| `m.valleys(curve)` | 曲線の谷の位置。`m.dissCurve` の結果に使うとセント値になる |
 
 `nI` は音程列の長さで、デフォルトは8。
 
@@ -501,6 +508,20 @@ x.stop;   // 停止
 
 ---
 
+### 12_timbre_and_scale.scd — 音色と音階
+
+**概要:** [ウィリアム・セサレス（William A. Sethares）](https://sethares.engr.wisc.edu/xenpre.html)の考え方に沿って、倍音列と音程列を組で選ぶ。
+
+**内容:**
+- 二つの部分音だけの音色で、オクターブと長7度を聴きくらべる
+- 不協和曲線の谷から、音色に合う音階をつくる（整数倍音、10平均律に移した倍音、伸ばした倍音、金属棒）
+- 10平均律の和音を、整数倍音、10平均律の倍音、セサレスが選んだ音色で聴きくらべる
+- 擬似オクターブ
+- 適応調律: 和音が音色に合う位置へ動く
+- 音色と音階の補間、もつれた和音の不協和度
+
+---
+
 ## 核心概念: 面の思考と立体の思考
 
 ### 面（2次元）: マトリクス和音
@@ -550,7 +571,8 @@ MatrixHarmony/
 │   ├── 08_phase_and_interference.scd
 │   ├── 09_entanglement.scd
 │   ├── 10_performance_and_installation.scd
-│   └── 11_multichannel.scd
+│   ├── 11_multichannel.scd
+│   └── 12_timbre_and_scale.scd
 └── LICENSE
 ```
 

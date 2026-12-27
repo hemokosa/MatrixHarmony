@@ -80,6 +80,11 @@ m.intv = { |self, n=8, ratio=1.5, start=1|
 	Array.geom(n, start, ratio)
 };
 
+// 伸縮した倍音列(octave = 2.1 なら、2倍音が2.1倍になる)
+m.stretch = { |self, n=8, octave=2.1|
+	Array.series(n, 1, 1) ** octave.log2
+};
+
 // ランダムな音程連鎖(累積積)
 m.chain = { |self, n=8, pool|
 	var arr = Array.fill(n, 1.0);
@@ -188,6 +193,27 @@ m.detune = { |self, freqs, amount=5.0, base=1|
 	freqs + (Array.rand2(freqs.size, amount.asFloat) / base)
 };
 
+// 比の配列を n平均律のいちばん近い音に移す(period は音階が一周する比)
+m.snap = { |self, ratios, n=12, period=2|
+	period ** ((ratios.log / period.log * n).round / n)
+};
+
+// 適応調律: 不協和度が下がる方へ、音程を少しずつ動かす(最初の音は固定)
+// partials は倍音列、intervals は音程列。動かした音程列を返す
+m.adapt = { |self, partials, intervals, amps, base=220, iter=100, step=5|
+	var cents = intervals.ratiomidi * 100;
+	var cost = { |c| self.roughness(base * (partials *.x (2 ** (c / 1200))), amps) };
+	amps = amps ?? { self.ampInv(partials.size, intervals.size) };
+	iter.do { |n|
+		var slope = cents.collect { |c, j|
+			if(j == 0) { 0 } { cost.(cents.copy.put(j, c + 0.5)) - cost.(cents.copy.put(j, c - 0.5)) }
+		};
+		var steepest = slope.abs.maxItem;
+		if(steepest > 0) { cents = cents - (slope / steepest * step * (0.98 ** n)) };
+	};
+	2 ** (cents / 1200)
+};
+
 // 振幅の間引き
 m.thin = { |self, amps, keepRatio=0.5|
 	self.normalize(amps * Array.fill(amps.size, {
@@ -225,6 +251,33 @@ m.degen = { |self, freqs, tol=1e-6|
 	freqs.order
 	.separate { |a, b| freqs[b] / freqs[a] > (1 + tol) }
 	.select { |group| group.size > 1 }
+};
+
+// 不協和度(セサレスのモデル)。freqs は Hz。位相は計算に入らない
+m.roughness = { |self, freqs, amps|
+	var order = freqs.order, f = freqs[order], a = amps.abs[order], sum = 0;
+	(f.size - 1).do { |i|
+		var s = 0.24 / (0.0207 * f[i] + 18.96);
+		(i + 1 .. f.size - 1).do { |j|
+			var x = s * (f[j] - f[i]);
+			// 離れた組の寄与は無視できる
+			if(x < 8) { sum = sum + (min(a[i], a[j]) * 5 * (exp(-3.51 * x) - exp(-5.75 * x))) }
+		}
+	};
+	sum
+};
+
+// 不協和曲線: 同じ音色の2音を 0 セントから1セントずつ離したときの不協和度
+m.dissCurve = { |self, partials, amps, base=500, range=1250|
+	amps = amps ?? { 1 ! partials.size };
+	(0..range).collect { |c|
+		self.roughness(base * (partials ++ (partials * (2 ** (c / 1200)))), amps ++ amps)
+	}
+};
+
+// 曲線の谷の位置(m.dissCurve に使うとセント値になる)
+m.valleys = { |self, curve|
+	(1 .. curve.size - 2).select { |i| (curve[i] < curve[i-1]) and: { curve[i] < curve[i+1] } }
 };
 
 // -----------------------------------------------------------
