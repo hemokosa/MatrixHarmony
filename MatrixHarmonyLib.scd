@@ -95,6 +95,12 @@ m.elastic = { |self, n=8, octave=1.9725786270914|
 	}
 };
 
+// 硬い弦の倍音列(ピアノの弦など)。b が大きいほど上の倍音が高くずれる
+m.string = { |self, n=8, b=0.0004|
+	var k = Array.series(n, 1, 1);
+	k * ((1 + (b * k * k)) / (1 + b)).sqrt
+};
+
 // ランダムな音程連鎖(累積積)
 m.chain = { |self, n=8, pool|
 	var arr = Array.fill(n, 1.0);
@@ -261,6 +267,14 @@ m.degen = { |self, freqs, tol=1e-6|
 	freqs.order
 	.separate { |a, b| freqs[b] / freqs[a] > (1 + tol) }
 	.select { |group| group.size > 1 }
+};
+
+// 共鳴: 弦A(freqsA, ampsA)が鳴ったとき、弦B(freqsB)に生じる複素振幅
+// 周波数と width(共鳴する幅)は Hz
+m.sympathy = { |self, freqsA, ampsA, freqsB, width=1|
+	freqsB.collect { |f|
+		freqsA.collect { |g, i| ampsA[i] / Complex(1, (f - g) / width) }.sum
+	}
 };
 
 // 不協和度(セサレスのモデル)。freqs は Hz。位相は計算に入らない
@@ -493,6 +507,20 @@ m.interpSeq = { |self, proxy, specs, dur=5, dt=5, repeat=true, level=0.4|
 		if(repeat) { loop { doOnce.value } } { doOnce.value };
 	};
 	task
+};
+
+// -----------------------------------------------------------
+// 打鍵
+// -----------------------------------------------------------
+
+// 線を同時に鳴らし、1本ずつ指数的に減衰させる。消えたら自動で終わる
+// decay は 110 Hz の線が60 dB減るまでの秒数で、高い線ほど早く消える
+m.strike = { |self, base=110, freqs, amps, decay=12, pans=0, level=0.8|
+	var hz = base * freqs, t60 = decay * ((110 / hz) ** 0.5), dur = t60.maxItem;
+	{
+		var env = (Line.kr(0, dur, dur, doneAction: 2) * -6.91 / t60).exp;
+		Mix(self.place(self.osc(hz, amps.real * env, amps.imag * env), pans, level))
+	}.play(fadeTime: 0.005)
 };
 
 // -----------------------------------------------------------

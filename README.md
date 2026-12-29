@@ -70,16 +70,17 @@ m.finish;                // 終了・クリーンアップ
 解釈変数 m (Event, know: true)
 ├── 音程定数      m.perfect5, m.major3, m.minor2, ...
 ├── 和音テンプレート  m.majorTriad, m.min7, m.dom7, ...
-├── 周波数配列生成  m.harm, m.stretch, m.elastic, m.subharm, m.intv, m.chain, ...
+├── 周波数配列生成  m.harm, m.stretch, m.elastic, m.string, m.subharm, m.intv, m.chain, ...
 ├── 振幅配列生成    m.ampInv, m.ampRand, m.ampSparse, m.ampDiag, ...
 ├── 位相          m.phase, m.phaseR
 ├── パン配列生成    m.panC, m.panR, m.panAt
 ├── 出力          m.channels, m.place
 ├── 変換          m.dominant, m.detune, m.snap, m.adapt, m.thin, m.fade, m.proj, m.normalize
-├── 分析          m.entanglement, m.degen, m.roughness, m.dissCurve, m.valleys
+├── 分析          m.entanglement, m.degen, m.sympathy, m.roughness, m.dissCurve, m.valleys
 ├── シンセ関数     m.line16, m.matrix, m.interp, m.dual, m.dualInterp
 ├── セットアップ    m.boot, m.send, m.finish
 ├── 連続補間       m.interpSeq
+├── 打鍵          m.strike
 └── 保持音        m.pedal, m.pedalPulse, m.pedalImpulse, m.pedalNoise, m.pedalStop
 
 解釈変数 p = ProxySpace (m.boot で push される)
@@ -162,6 +163,7 @@ m.finish;                // 終了・クリーンアップ
 | `m.harm(n, start, step)` | 倍音列（等差数列）。デフォルト: n=8, start=1, step=1 | `m.harm(8)` → [1,2,3,4,5,6,7,8] |
 | `m.stretch(n, octave)` | 伸縮した倍音列。`octave` は2倍音の比で、デフォルト 2.1 | `m.stretch(8, 2)` → `m.harm(8)` と同じ |
 | `m.elastic(n, octave)` | オクターブごとに等間隔の倍音列（elastic overtones）。`octave` は2倍音の比で、デフォルト約1.9726。音程列も `octave` の12等分にすると、5度の第2倍音が基音の第3倍音と一致する | `m.elastic(8, 2)` → `m.harm(8)` と同じ |
+| `m.string(n, b)` | 硬い弦の倍音列（ピアノの弦など）。`b` が大きいほど上の倍音が高くずれる。デフォルト 0.0004 | `m.string(8, 0)` → `m.harm(8)` と同じ |
 | `m.subharm(n)` | 下方倍音列（1/1, 1/2, 1/3, ...） | `m.subharm(8)` → [1, 0.5, 0.333...] |
 | `m.intv(n, ratio, start)` | 音程列（等比数列） | `m.intv(8, 3/2)` → 5度の積み重ね |
 | `m.chain(n, pool)` | ランダム音程連鎖（累積積） | `m.chain(8, m.thirds)` → ランダムな3度構成 |
@@ -253,6 +255,7 @@ m.boot(1, 8);   // 8ch。サーバーが起動中なら、先に Server.default.
 | `m.entanglement(amps, nI)` | もつれの度合い。振幅マトリクスが音色と和声の積に分解できれば0。8 x 8 の最大は0.875 |
 | `m.degen(freqs, tol)` | 周波数が一致する要素の番号を組にして返す（縮退） |
 
+| `m.sympathy(freqsA, ampsA, freqsB, width)` | 共鳴。弦A が鳴ったときに弦B の各線に生じる複素振幅。周波数と、共鳴する幅 `width`（デフォルト1）は Hz で渡す |
 | `m.roughness(freqs, amps)` | 不協和度（セサレスのモデル）。`freqs` は Hz で渡す。位相は計算に入らない |
 | `m.dissCurve(partials, amps, base, range)` | 不協和曲線。同じ音色の2音を0セントから `range`（デフォルト1250）まで1セントずつ離したときの不協和度 |
 | `m.valleys(curve)` | 曲線の谷の位置。`m.dissCurve` の結果に使うとセント値になる |
@@ -350,6 +353,14 @@ x.play;   // A → B → C → A → B → C → ... ループ開始
 )
 x.stop;   // 停止
 ```
+
+### 打鍵
+
+| メソッド | 説明 |
+|---------|------|
+| `m.strike(base, freqs, amps, decay, pans, level)` | 線を同時に鳴らし、1本ずつ減衰させる。`decay`（デフォルト12）は 110 Hz の線が60 dB減るまでの秒数で、高い線ほど早く消える。`amps` は複素数可、`pans` は配列か1つの値 |
+
+NodeProxy を使わず、打つたびに新しいシンセを重ねる。本数は自由で、消えたシンセは自動で終わる。
 
 ### 保持音
 
@@ -524,6 +535,19 @@ x.stop;   // 停止
 
 ---
 
+### 13_spectral_piano.scd — スペクトルのピアノ
+
+**概要:** スペクトル楽派のピアノ書法（Marilyn Nonken, [*The Spectral Piano*](https://doi.org/10.1017/CBO9781139088152)）から着想した、打鍵と共鳴の実験。
+
+**内容:**
+- 倍音列を鍵盤に移し、分散和音から同時打鍵へ縮めて、和音が音色に溶けるところを探す
+- 押さえただけの鍵の共鳴
+- 弦の硬さと調律、四分音ずれた鍵、狂っていく残響
+- ペダルを踏んだままの変容、不協和度で次の和音を選ぶ進行
+- 打鍵に応える持続音
+
+---
+
 ## 核心概念: 面の思考と立体の思考
 
 ### 面（2次元）: マトリクス和音
@@ -574,7 +598,8 @@ MatrixHarmony/
 │   ├── 09_entanglement.scd
 │   ├── 10_performance_and_installation.scd
 │   ├── 11_multichannel.scd
-│   └── 12_timbre_and_scale.scd
+│   ├── 12_timbre_and_scale.scd
+│   └── 13_spectral_piano.scd
 └── LICENSE
 ```
 
